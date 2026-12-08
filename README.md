@@ -1,72 +1,187 @@
-# SE109P Pro exporter
+# SE109P Pro Exporter
 
-Documentation-first project for collecting telemetry from the Mercury SE109P Pro managed switch over its native HTTP management interface.
+[![CI](https://github.com/ledthang/se109p-pro-exporter/actions/workflows/ci.yml/badge.svg)](https://github.com/ledthang/se109p-pro-exporter/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ledthang/se109p-pro-exporter)](https://github.com/ledthang/se109p-pro-exporter/releases)
+![Go](https://img.shields.io/badge/Go-1.22%2B-00ADD8)
 
-**Status:** MVP live-validated on the target firmware; expanded collectors and systemd deployment require live verification.
+A lightweight, read-only Prometheus exporter and JSON API for the **Mercury SE109P Pro** managed switch. It collects telemetry directly from the switch's native HTTP management interface, without SNMP, a browser, Docker, or a database.
 
-## Verified device
+## Features
 
-- Mercury SE109P Pro, hardware 1.0
-- Firmware: 1.0.0 Build 20240611 Rel.38958
-- Nine physical ports (eight PoE RJ45 and one SFP+).
-- HTTP management pages return embedded JavaScript data objects; no browser runtime is required for collection.
-- UDP/161 returned port-unreachable on the tested device. This establishes that SNMP was not listening, not that every firmware lacks SNMP.
+- Link state, negotiated speed, RX/TX throughput and per-port packet statistics.
+- PoE budget, power, voltage, current, PD class, priority and fault status.
+- VLAN membership, PVID, LAG, loop protection, isolation, mirroring and system identity.
+- Independent polling intervals, one reusable authenticated HTTP session and login failure backoff.
+- Cached JSON snapshots and Prometheus metrics with per-group health, collection duration and freshness.
+- Native Linux amd64/arm64 binaries, SHA256 checksums and hardened systemd deployment.
 
-## Documentation
+The exporter never submits switch configuration changes, clears counters or resets ports.
 
-- [HTTP protocol and endpoint inventory](docs/protocol.md)
-- [Telemetry field mappings](docs/telemetry.md)
-- [Implementation constraints and validation backlog](docs/validation.md)
+## Compatibility
 
-## Intended scope
+| Device | Hardware | Firmware | Status |
+| --- | --- | --- | --- |
+| Mercury SE109P Pro | 1.0 | 1.0.0 Build 20240611 Rel.38958 | Live tested |
 
-A standalone read-only Go collector with cached JSON and Prometheus output. No external dependencies or database. Independent serialized polling groups share one session. Defaults: ports/basic counters 15s, PoE 30s, detailed counters 60s, configuration 300s. MAC lookup remains deferred pending live protocol validation.
+The tested switch has eight PoE RJ45 ports and one SFP+ port. UDP/161 was closed on this unit; other firmware versions and models are not yet validated.
 
-## Security
+## Quick start
 
-Use only on switches you administer. Management HTTP is unencrypted and the firmware password transformation is not cryptographic protection. Restrict management access, keep credentials outside source control, and never publish session cookies, tokens, real device identifiers, or unsanitized HTTP captures. Do not invoke configuration or reset endpoints.
+Download the binary for your architecture from [GitHub Releases](https://github.com/ledthang/se109p-pro-exporter/releases), together with SHA256SUMS. In a fresh download directory, verify the binary before running it:
 
-The documentation is based on direct observations of the above firmware on 2026-12-08. Other models and firmware versions remain untested.
-
-## Build and run
-
-Prebuilt Linux amd64 and arm64 binaries are available from [Releases](https://github.com/ledthang/se109p-pro-exporter/releases). Building from source requires Go 1.22 or newer.
-
-```sh
-go test ./...
-go build -o se109p-pro-exporter .
-./se109p-pro-exporter -target http://192.0.2.10 -username monitor -password-file /path/to/protected/password -interval 60s
+```bash
+sha256sum --ignore-missing -c SHA256SUMS
+chmod +x se109p-pro-exporter-linux-amd64
+read -rsp "Switch password: " SE109P_PASSWORD
+echo
+export SE109P_PASSWORD
+./se109p-pro-exporter-linux-amd64 \
+  -target http://192.0.2.10 \
+  -username monitor
 ```
 
-Use the real switch address instead of the documentation address. Password may alternatively be supplied via SE109P_PASSWORD. Default listen address is 127.0.0.1:9876; expose remotely only through a trusted restricted network. API endpoints: /metrics, /api/v1/snapshot, /healthz. JSON retains each group's last successful data with group health and timestamps. HTTP 503 and Healthy=false indicate at least one unhealthy group. Metrics omit failed groups, retain successful groups, and expose se109p_up=0 on partial failure. The legacy last-success timestamp now refers to the ports group. Packet observations use _raw suffix pending counter-width validation. All requests use a single session and collection loop. Raw configuration and telemetry fields remain available for backward compatibility. Use group health and freshness for alerts; do not infer exact byte counters or counter rollover.
+Replace the example address and username with your own. Select the arm64 binary for Linux arm64. The default HTTP listen address is 127.0.0.1:9876. In a second shell, after initial collection finishes:
 
-## Native systemd deployment
+```bash
+curl -f http://127.0.0.1:9876/healthz
+curl -s http://127.0.0.1:9876/metrics
+curl -s http://127.0.0.1:9876/api/v1/snapshot
+```
 
-Download the architecture-specific binary, deploy.tar.gz and SHA256SUMS from the same release into a new directory. Verify both downloaded assets before extracting or installing:
+## Install as a systemd service
 
-```sh
-sha256sum --ignore-missing -c SHA256SUMS
-tar -xzf deploy.tar.gz
+Download the architecture-specific binary, deploy.tar.gz and SHA256SUMS from the **same release** into a new directory. Verify the downloaded files before installation:
+
+```bash
+sha256sum --ignore-missing -c SHA256SUMS &&
+tar -xzf deploy.tar.gz &&
 sudo bash deploy/install.sh ./se109p-pro-exporter-linux-amd64
+```
+
+Stop any foreground exporter before starting the service. Edit the configuration:
+
+```bash
 sudoedit /etc/se109p-pro-exporter/config.json
 ```
 
-Set Target and Username in config.json, leave PasswordFile pointing to the protected file, and enter the switch password without putting it in shell history:
+Set Target and Username. Store the password separately with restricted permissions:
 
-```sh
+```bash
 sudo bash -c 'umask 077; read -rsp "Switch password: " p; echo; printf "%s" "$p" > /etc/se109p-pro-exporter/password'
 sudo chown root:se109p-exporter /etc/se109p-pro-exporter/password
 sudo chmod 0640 /etc/se109p-pro-exporter/password
 sudo systemctl enable --now se109p-pro-exporter
+```
+
+Check the service with:
+
+```bash
+systemctl status se109p-pro-exporter --no-pager
+journalctl -u se109p-pro-exporter -n 30 --no-pager
 curl -f http://127.0.0.1:9876/healthz
 ```
 
-Stop any foreground exporter first. For upgrades, verify new assets, rerun install.sh and restart the service; existing config is preserved. To uninstall run deploy/uninstall.sh; credentials, config and account are retained intentionally. The installer does not start the service or modify the switch. Check journalctl -u se109p-pro-exporter for collection errors.
+Initial collection takes several seconds. The service uses a dedicated non-root account and starts on boot.
 
-## Configuration and diagnostics
+**Upgrade:** verify new release assets, rerun the installer, then restart the service. Existing configuration and password are preserved.
 
-Use -config with the sample JSON in deploy/config.example.json. Explicit CLI options override corresponding JSON settings; the legacy -interval overrides all group intervals. Use -version to identify the release. Per-group diagnostics include group_up, group_duration_seconds, group_attempts_total, group_errors_total, group_last_success_timestamp_seconds. Login attempts/failures and detected session expiries are also exported. All metric names have the se109p_ prefix. JSON contains Groups with per-group health and LastSuccess. Configuration includes identity, port settings, LAG, isolation, mirroring and loop protection. VLAN/PVID and LAG membership codes and PoE administrative state are exported. Configuration data may contain private network identifiers; keep the API restricted.
+**Uninstall:** run sudo bash deploy/uninstall.sh. Configuration, credentials and the service account are intentionally retained.
 
-## Validation status
+## Configuration
 
-The original full-snapshot MVP ran for nine minutes on a low-resource Linux amd64 host, with nine healthy observations, about 12.7 MiB RSS and 0.3% average CPU. A configured 30s interval produced approximately 34s between collections. The expanded scheduler targets start-to-start intervals with no concurrent switch requests; slow groups can delay other groups. The new build needs its own live test. Counter width and long-term session lifecycle remain unresolved. No stable v0.1.0 claim until verified.
+Example configuration ([download template](deploy/config.example.json)):
+
+```json
+{
+  "Target": "http://192.0.2.10",
+  "Username": "monitor",
+  "Listen": "127.0.0.1:9876",
+  "PasswordFile": "/etc/se109p-pro-exporter/password",
+  "Timeout": "5s",
+  "PortsInterval": "15s",
+  "PoEInterval": "30s",
+  "DetailsInterval": "60s",
+  "ConfigInterval": "300s"
+}
+```
+
+| Group | Default interval | Data |
+| --- | --- | --- |
+| ports | 15s | Link, speed, throughput, basic counters, uptime, loop status |
+| poe | 30s | Power budget and per-port PoE telemetry |
+| details | 60s | Detailed RX/TX packet counters |
+| config | 300s | Identity, VLAN, PVID, LAG, isolation, mirroring, port settings |
+
+Use -config to load JSON. Explicit CLI flags override the corresponding file settings; the legacy -interval overrides all group intervals. Minimum polling interval is 10s. Requests are serialized; slow groups can delay other groups. Use -h for available flags and -version for build identity.
+
+## API and monitoring
+
+| Endpoint | Purpose |
+| --- | --- |
+| GET /metrics | Prometheus text exposition |
+| GET /api/v1/snapshot | Cached JSON telemetry and per-group health |
+| GET /healthz | HTTP 200 when all groups are healthy, 503 otherwise |
+
+Example Prometheus configuration for a local scraper:
+
+```yaml
+scrape_configs:
+  - job_name: se109p
+    scrape_interval: 15s
+    static_configs:
+      - targets: ['127.0.0.1:9876']
+```
+
+Selected metrics:
+
+| Metric | Unit / meaning |
+| --- | --- |
+| se109p_up | All groups healthy (1/0) |
+| se109p_uptime_seconds | Switch uptime |
+| se109p_port_link_up | Per-port link state |
+| se109p_port_speed_bits_per_second | Negotiated speed |
+| se109p_port_receive_bits_per_second | RX throughput |
+| se109p_port_transmit_bits_per_second | TX throughput |
+| se109p_port_rx_crc_packets_raw | Raw CRC observations |
+| se109p_poe_budget_watts | Global PoE limit |
+| se109p_port_poe_power_watts | Per-port power draw |
+| se109p_port_poe_status_code | Raw PoE status enum |
+| se109p_group_up | Per-group health |
+| se109p_group_duration_seconds | Last collection duration |
+| se109p_group_last_success_timestamp_seconds | Per-group freshness |
+| se109p_group_errors_total | Collection failures |
+| se109p_login_attempts_total | Authentication attempts |
+| se109p_login_failures_total | Authentication failures |
+| se109p_session_expiries_total | Detected session expiries |
+
+A failed group is omitted from current metrics while healthy groups remain available. JSON retains last successful data and returns HTTP 503 on partial failure. Check Groups and LastSuccess before using cached values. The legacy last-success timestamp refers to the ports group. Raw packet counters are not guaranteed monotonic; do not treat them as validated 64-bit counters.
+
+## Validation and limitations
+
+The original MVP was tested on a low-resource Linux amd64 host for nine minutes, with nine healthy observations, approximately 12.7 MiB RSS and 0.3% average CPU. The expanded systemd build was subsequently tested successfully: all four groups healthy, zero collection errors and one login across repeated initial polling cycles. These are short live tests, not long-term performance guarantees.
+
+- MAC lookup protocol identified but not implemented; full FDB enumeration is unverified.
+- Counter width, rollover and long-term session expiry/recovery remain unverified.
+- No confirmed cumulative byte counters, CPU, RAM or temperature metrics from the switch.
+- Linux arm64 is cross-compiled; live hardware testing was performed on amd64.
+- Other firmware versions may use different management schemas.
+
+## Security
+
+Use only on switches you administer. The switch's HTTP interface is unencrypted and its password transformation is replayable. Keep management traffic on a restricted network. The exporter API has no authentication; bind to loopback unless access is protected separately. Never expose credentials, tokens, raw management captures or private topology in public issues.
+
+## Development
+
+Requires Go 1.22 or newer. No third-party Go dependencies.
+
+```bash
+go vet ./...
+go test -race ./...
+go build -o se109p-pro-exporter .
+```
+
+CI builds Linux amd64 and arm64 binaries with embedded version information and publishes deployment assets and checksums. Main-branch builds are prereleases; version tags produce versioned releases.
+
+Protocol research: [HTTP endpoints](docs/protocol.md) · [Telemetry mappings](docs/telemetry.md) · [Validation backlog](docs/validation.md).
+
+This is an independent project, not affiliated with Mercury.
