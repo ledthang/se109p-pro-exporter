@@ -1,0 +1,41 @@
+name: Release
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go vet ./...
+      - run: go test -race ./...
+      - name: Build
+        run: |
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "dist/se109p-pro-exporter-linux-$arch" .
+          done
+          (cd dist && sha256sum se109p-pro-exporter-linux-* > SHA256SUMS)
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tag="$GITHUB_REF_NAME"
+            gh release create "$tag" dist/* --verify-tag --generate-notes || gh release upload "$tag" dist/* --clobber
+          else
+            tag="build-${GITHUB_SHA:0:12}"
+            gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Development build ${GITHUB_SHA:0:12}" --notes "Automated build; live-device validation pending." --prerelease || gh release upload "$tag" dist/* --clobber
+          fi
