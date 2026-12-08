@@ -20,11 +20,29 @@ jobs:
           cache: false
       - run: go vet ./...
       - run: go test -race ./...
+      - name: Select release version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="build-${GITHUB_SHA:0:12}"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version="$GITHUB_REF_NAME"
+          elif [[ "$GITHUB_REF" == refs/heads/main && -f VERSION ]]; then
+            requested="$(cat VERSION)"
+            [[ "$requested" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid VERSION"; exit 1; }
+            if ! gh release view "$requested" >/dev/null 2>&1; then
+              version="$requested"
+            fi
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
       - name: Build
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
         run: |
           mkdir -p dist
-          version="${GITHUB_REF_NAME}"
-          if [[ "$GITHUB_REF_TYPE" != tag ]]; then version="build-${GITHUB_SHA:0:12}"; fi
+          version="$VERSION"
           for arch in amd64 arm64; do
             CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w -X main.version=$version" -o "dist/se109p-pro-exporter-linux-$arch" .
           done
@@ -33,12 +51,22 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.value }}
         run: |
           set -euo pipefail
+          tag="$VERSION"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            tag="$GITHUB_REF_NAME"
-            gh release create "$tag" dist/* --verify-tag --generate-notes || gh release upload "$tag" dist/* --clobber
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "Release already exists; keeping published assets unchanged."
+            else
+              gh release create "$tag" dist/* --verify-tag --generate-notes
+            fi
+          elif [[ "$tag" == v* ]]; then
+            if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+              echo "Tag already exists; refusing to retarget a version."
+              exit 1
+            fi
+            gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "$tag" --generate-notes
           else
-            tag="build-${GITHUB_SHA:0:12}"
-            gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Development build ${GITHUB_SHA:0:12}" --notes "Automated build; live-device validation pending." --prerelease || gh release upload "$tag" dist/* --clobber
+            gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Development build ${GITHUB_SHA:0:12}" --notes "Automated development build." --prerelease || gh release upload "$tag" dist/* --clobber
           fi
