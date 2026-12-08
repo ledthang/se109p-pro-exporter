@@ -11,7 +11,7 @@ import (
  "time"
 )
 
-type switchClient struct{ base *url.URL; http *http.Client; user,password,token string }
+type switchClient struct{ base *url.URL; http *http.Client; user,password,token string; loginAttempts, loginFailures, expiries uint64; nextLogin time.Time }
 func newClient(raw,user,password string,timeout time.Duration)(*switchClient,error){
  u,e:=url.Parse(raw);if e!=nil||u.Hostname()==""||(u.Scheme!="http"&&u.Scheme!="https")||u.User!=nil||u.RawQuery!=""||u.Fragment!=""||(u.Path!=""&&u.Path!="/"){return nil,fmt.Errorf("target must be an HTTP(S) origin")}
  jar,_:=cookiejar.New(nil)
@@ -36,7 +36,8 @@ func encodePassword(password,key,table string)(string,error){
 }
 var encoderRE=regexp.MustCompile("(?s)function\\s+hex_md5\\s*\\([^)]*\\)\\s*\\{\\s*var\\s+\\w+\\s*=\\s*\"([^\"]+)\"\\s*;\\s*var\\s+\\w+\\s*=\\s*\"([^\"]+)\"")
 var tokenRE=regexp.MustCompile("\\bg_tid\\s*=\\s*[\"']?(\\d+)")
-func(c *switchClient) login()error{
+func(c *switchClient) login()(err error){
+ if time.Now().Before(c.nextLogin){return fmt.Errorf("authentication backoff")};c.loginAttempts++;defer func(){if err!=nil{c.loginFailures++;c.nextLogin=time.Now().Add(30*time.Second)}else{c.nextLogin=time.Time{}}}()
  c.token="";jar,_:=cookiejar.New(nil);c.http.Jar=jar
  js,e:=c.request("/cryp_new.js",nil);if e!=nil{return e};m:=encoderRE.FindStringSubmatch(js);if len(m)!=3{return fmt.Errorf("unsupported login encoder")}
  encoded,e:=encodePassword(c.password,m[1],m[2]);if e!=nil{return e}
@@ -44,5 +45,5 @@ func(c *switchClient) login()error{
  root,e:=c.request("/",nil);if e!=nil{return e};m=tokenRE.FindStringSubmatch(root);if len(m)!=2||strings.Contains(root,"var logonInfo"){return fmt.Errorf("login not confirmed")};c.token=m[1];return nil
 }
 func(c *switchClient) get(path string)(string,error){
- b,e:=c.request(path,nil);if e!=nil{return "",e};if strings.Contains(b,"var logonInfo"){c.token="";return "",fmt.Errorf("session expired")};return b,nil
+ b,e:=c.request(path,nil);if e!=nil{return "",e};if strings.Contains(b,"var logonInfo"){c.token="";c.expiries++;return "",fmt.Errorf("session expired")};return b,nil
 }
