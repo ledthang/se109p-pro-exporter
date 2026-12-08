@@ -34,3 +34,18 @@ func TestCache(t *testing.T){
  w:=httptest.NewRecorder();metrics(w,s,ok);if !strings.Contains(w.Body.String(),"se109p_up 0")||strings.Contains(w.Body.String(),"port_link"){t.Fatal(w.Body.String())}
 }
 func TestUptime(t *testing.T){n,e:=parseUptime("1 day - 2 hour - 3 min - 4 sec");if e!=nil||n!=93784{t.Fatalf("%d %v",n,e)}}
+
+func TestGroupCache(t *testing.T){
+ var c cache
+ client:=&switchClient{}
+ s:=Snapshot{CollectedAt:time.Now(),PoE:portPoE{State:make([]uint64,8),Power:make([]uint64,8),Current:make([]uint64,8),Voltage:make([]uint64,8),Pdclass:make([]uint64,8),Powerstatus:make([]uint64,8),Priority:make([]uint64,8)},PoEBudget:globalPoE{System_power_limit:1160}}
+ c.group("poe",s,nil,time.Second,client)
+ c.group("ports",Snapshot{},http.ErrServerClosed,time.Second,client)
+ snap,ok,g,_:=c.view()
+ if ok||g["ports"].Errors!=1||!g["poe"].Healthy{t.Fatal("incorrect group health")}
+ w:=httptest.NewRecorder();metrics(w,snap,ok,g)
+ if !strings.Contains(w.Body.String(),"se109p_poe_budget_watts 116")||strings.Contains(w.Body.String(),"port_link_up"){t.Fatal(w.Body.String())}
+ c.group("poe",Snapshot{},http.ErrServerClosed,time.Second,client)
+ snap,ok,g,_=c.view();w=httptest.NewRecorder();metrics(w,snap,ok,g)
+ if strings.Contains(w.Body.String(),"poe_budget_watts")||snap.PoEBudget.System_power_limit!=1160{t.Fatal("stale cache handling")}
+}
