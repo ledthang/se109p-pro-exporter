@@ -1,0 +1,11 @@
+{
+  "Target": "http://192.0.2.10",
+  "Username": "monitor",
+  "Listen": "127.0.0.1:9876",
+  "PasswordFile": "/etc/se109p-pro-exporter/password",
+  "Timeout": "5s",
+  "PortsInterval": "15s",
+  "PoEInterval": "30s",
+  "DetailsInterval": "60s",
+  "ConfigInterval": "300s"
+}
