@@ -63,8 +63,11 @@ func metrics(w http.ResponseWriter,s *Snapshot,ok bool,groups ...map[string]grou
  if healthy("poe"){emit("poe_budget_watts","",float64(s.PoEBudget.System_power_limit)/10);emit("poe_consumption_watts","",float64(s.PoEBudget.System_power_consumption)/10);emit("poe_remaining_watts","",float64(s.PoEBudget.System_power_remain)/10)
  for i:=0;i<8;i++{l:=fmt.Sprintf("{port=%q}",fmt.Sprint(i+1));p:=s.PoE;emit("port_poe_admin_enabled",l,p.State[i]);emit("port_poe_priority_code",l,p.Priority[i]);if p.Pdclass[i]<=4{emit("port_poe_pd_class",l,p.Pdclass[i])};emit("port_poe_power_watts",l,float64(p.Power[i])/10);if p.Voltage[i]>0{emit("port_poe_voltage_volts",l,float64(p.Voltage[i])/10)};if p.Current[i]>0{emit("port_poe_current_amperes",l,float64(p.Current[i])/1000)};emit("port_poe_status_code",l,p.Powerstatus[i])}
  }
+ if healthy("ports"){if m,ok:=s.LoopStatus.(map[string]any);ok{if a,ok:=m["ports"].([]any);ok{for i,x:=range a{if i>=9{break};if v,ok:=x.(uint64);ok{emit("port_loop_status_code",fmt.Sprintf("{port=%q}",fmt.Sprint(i+1)),v)}}}}}
  if healthy("config"){if v,ok:=s.LoopProtection.(uint64);ok{emit("loop_protection_enabled","",v)}
  if v,ok:=s.PVID.(map[string]any);ok{if a,ok:=v["pvids"].([]any);ok{for i,x:=range a{if i>=9{break};if n,ok:=x.(uint64);ok{emit("port_pvid",fmt.Sprintf("{port=%q}",fmt.Sprint(i+1)),n)}}}}
+ if m,ok:=s.VLAN.(map[string]any);ok{ids,_:=m["vids"].([]any);for _,mode:=range []string{"tagMbrs","untagMbrs"}{masks,_:=m[mode].([]any);for j,x:=range ids{if j>=len(masks){break};vid,vok:=x.(uint64);mask,mok:=masks[j].(uint64);if !vok||!mok||vid<1||vid>4094{continue};for i:=0;i<9;i++{if mask&(1<<i)!=0{emit("vlan_port_member",fmt.Sprintf("{port=%q,vlan=%q,mode=%q}",fmt.Sprint(i+1),fmt.Sprint(vid),map[string]string{"tagMbrs":"tagged","untagMbrs":"untagged"}[mode]),1)}}}}}
+ if m,ok:=s.LAG.(map[string]any);ok{for j,k:=range []string{"portStr_g1","portStr_g2"}{if a,ok:=m[k].([]any);ok{for i,x:=range a{if i>=8{break};if v,ok:=x.(uint64);ok{emit("port_lag_membership_code",fmt.Sprintf("{port=%q,lag=%q}",fmt.Sprint(i+1),fmt.Sprint(j+1)),v)}}}}}
  }
 }
 func main(){
