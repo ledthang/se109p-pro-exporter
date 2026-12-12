@@ -6,6 +6,34 @@
 
 A lightweight, read-only Prometheus exporter and JSON API for the **Mercury SE109P Pro** managed switch. It collects telemetry directly from the switch's native HTTP management interface, without SNMP, a browser, Docker, or a database.
 
+## Quick start
+
+You need a Linux amd64 or arm64 host and a switch account that can sign in to the management interface. Check [compatibility](#compatibility) and keep this traffic on a trusted management network.
+
+Download the architecture-specific binary and `SHA256SUMS` from the same [release](https://github.com/ledthang/se109p-pro-exporter/releases) into a fresh directory. Set `binary` to the downloaded filename (`se109p-pro-exporter-linux-arm64` on arm64). Replace the documentation address and sample username with your own. In Bash, verify the binary before running it:
+
+```bash
+(
+  set -euo pipefail
+  binary=se109p-pro-exporter-linux-amd64
+  checksum=$(awk -v file="$binary" '$2 == file { print; n++ } END { if (n != 1) exit 1 }' SHA256SUMS)
+  printf '%s\n' "$checksum" | sha256sum --check --strict
+  chmod +x "$binary"
+  read -rsp "Switch password: " SE109P_PASSWORD
+  printf '\n'
+  export SE109P_PASSWORD
+  exec "./$binary" -target http://192.0.2.10 -username monitor
+)
+```
+
+The password stays in the foreground process environment instead of appearing in shell history or process arguments. The default HTTP listen address is 127.0.0.1:9876. In a second shell, after initial collection finishes:
+
+```bash
+curl -f http://127.0.0.1:9876/healthz
+curl -s http://127.0.0.1:9876/metrics
+curl -s http://127.0.0.1:9876/api/v1/snapshot
+```
+
 ## Features
 
 - Link state, negotiated speed, RX/TX throughput and per-port packet statistics.
@@ -25,37 +53,19 @@ The exporter never submits switch configuration changes, clears counters or rese
 
 The tested switch has eight PoE RJ45 ports and one SFP+ port. UDP/161 was closed on this unit; other firmware versions and models are not yet validated.
 
-## Quick start
-
-Download the binary for your architecture from [GitHub Releases](https://github.com/ledthang/se109p-pro-exporter/releases), together with SHA256SUMS. In a fresh download directory, verify the binary before running it:
-
-```bash
-sha256sum --ignore-missing -c SHA256SUMS
-chmod +x se109p-pro-exporter-linux-amd64
-read -rsp "Switch password: " SE109P_PASSWORD
-echo
-export SE109P_PASSWORD
-./se109p-pro-exporter-linux-amd64 \
-  -target http://192.0.2.10 \
-  -username monitor
-```
-
-Replace the example address and username with your own. Select the arm64 binary for Linux arm64. The default HTTP listen address is 127.0.0.1:9876. In a second shell, after initial collection finishes:
-
-```bash
-curl -f http://127.0.0.1:9876/healthz
-curl -s http://127.0.0.1:9876/metrics
-curl -s http://127.0.0.1:9876/api/v1/snapshot
-```
-
 ## Install as a systemd service
 
-Download the architecture-specific binary, deploy.tar.gz and SHA256SUMS from the **same release** into a new directory. Verify the downloaded files before installation:
+On a Linux host with systemd, download the architecture-specific binary, `deploy.tar.gz`, and `SHA256SUMS` from the **same release** into a fresh directory. Set `binary` to the downloaded filename. Check that **both** files report `OK` before extracting and installing:
 
 ```bash
-sha256sum --ignore-missing -c SHA256SUMS &&
-tar -xzf deploy.tar.gz &&
-sudo bash deploy/install.sh ./se109p-pro-exporter-linux-amd64
+binary=se109p-pro-exporter-linux-amd64
+verify_release() {
+  for artifact in "$binary" deploy.tar.gz; do
+    checksum=$(awk -v file="$artifact" '$2 == file { print; n++ } END { if (n != 1) exit 1 }' SHA256SUMS) || return 1
+    printf '%s\n' "$checksum" | sha256sum --check --strict || return 1
+  done
+}
+verify_release && tar -xzf deploy.tar.gz && sudo bash deploy/install.sh "./$binary"
 ```
 
 Stop any foreground exporter before starting the service. Edit the configuration:
