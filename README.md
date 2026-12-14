@@ -1,5 +1,7 @@
 # SE109P Pro Exporter
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 [![CI](https://github.com/ledthang/se109p-pro-exporter/actions/workflows/ci.yml/badge.svg)](https://github.com/ledthang/se109p-pro-exporter/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/ledthang/se109p-pro-exporter)](https://github.com/ledthang/se109p-pro-exporter/releases)
 ![Go](https://img.shields.io/badge/Go-1.22%2B-00ADD8)
@@ -195,3 +197,7 @@ CI builds Linux amd64 and arm64 binaries with embedded version information and p
 Protocol research: [HTTP endpoints](docs/protocol.md) · [Telemetry mappings](docs/telemetry.md) · [Validation backlog](docs/validation.md).
 
 This is an independent project, not affiliated with Mercury.
+
+## License
+
+[MIT](LICENSE).
